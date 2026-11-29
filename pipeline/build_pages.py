@@ -34,7 +34,8 @@ SKELETON = """<!doctype html>
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Mapa de São Paulo com as quadras coloridas pelo preço do metro quadrado">
 <meta name="twitter:card" content="summary_large_image">
-<style>:root{color-scheme:light;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0}[hidden]{display:none!important}</style>
+<meta name="theme-color" content="#eef1f4">
+<style>:root{color-scheme:light}html,body{margin:0;height:100%}[hidden]{display:none!important}</style>
 </head>
 <body>
 """
