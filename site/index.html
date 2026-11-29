@@ -193,8 +193,10 @@ dialog p, dialog li { line-height: 1.55; color: var(--fg-2); max-width: 65ch; }
 dialog ul { padding-left: 18px; }
 dialog .close { float: right; }
 
+#sheetHandle { display: none; }
 @media (max-width: 760px) {
-  #app { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+  #app { grid-template-columns: 1fr; grid-template-rows: 1fr; --sheet-h: 58%; }
+  body.sheet-closed #app { --sheet-h: calc(58px + env(safe-area-inset-bottom, 0px)); }
   #resizer { display: none; }
   #map { position: absolute; inset: 0; }
   #panel {
@@ -202,12 +204,24 @@ dialog .close { float: right; }
     border-radius: 14px 14px 0 0; box-shadow: 0 -6px 24px rgba(0,0,0,.12);
     padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-bottom: env(safe-area-inset-bottom, 0px);
   }
-  #panel.collapsed #detail, #panel.collapsed .hint { display: none; }
+  #sheetHandle {
+    display: flex; flex-direction: column; align-items: center; gap: 6px; position: sticky; top: 0; z-index: 6;
+    width: 100%; padding-block: 8px 4px; border: 0; background: var(--panel); color: var(--fg-2); cursor: pointer; touch-action: none;
+  }
+  #sheetHandle .grab { width: 40px; height: 5px; border-radius: 3px; background: var(--line); }
+  #sheetHandle .peek { display: none; align-items: center; gap: 6px; max-width: 100%; font-size: 14px; font-weight: 600; color: var(--fg); }
+  #sheetHandle .peek span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #sheetHandle .peek svg { width: 14px; height: 14px; flex: none; color: var(--accent); }
+  .search { top: 17px; }
+  #panel.collapsed { overflow: hidden; }
+  #panel.collapsed > :not(#sheetHandle) { display: none; }
+  #panel.collapsed #sheetHandle { padding-block: 8px 12px; }
+  #panel.collapsed #sheetHandle .peek { display: flex; }
   .brand { padding-block: 12px 6px; }
-  .maplegend { top: auto; bottom: calc(58% + 36px); right: auto; left: calc(10px + env(safe-area-inset-left, 0px)); padding: 7px 9px; }
+  .maplegend { top: auto; bottom: calc(var(--sheet-h) + 36px); right: auto; left: calc(10px + env(safe-area-inset-left, 0px)); padding: 7px 9px; }
   .mapctl { max-width: calc(100% - 70px); }
   #status { top: auto; bottom: calc(60% + 8px); }
-  #map .maplibregl-ctrl-bottom-right { bottom: 58%; }
+  #map .maplibregl-ctrl-bottom-right { bottom: var(--sheet-h); }
   #status { bottom: auto; top: calc(118px + env(safe-area-inset-top, 0px)); }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
@@ -217,6 +231,10 @@ dialog .close { float: right; }
 
 <div id="app">
   <aside id="panel" aria-label="Busca e detalhes do edifício">
+    <button type="button" id="sheetHandle" aria-controls="panel" aria-expanded="true" aria-label="Recolher o painel para ver o mapa">
+      <span class="grab" aria-hidden="true"></span>
+      <span class="peek"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m4 10 4-4 4 4"/></svg><span id="peekTxt">Mostrar busca e detalhes</span></span>
+    </button>
     <div class="brand">
       <h1>Prédio a Prédio <span>· vendas em São Paulo</span></h1>
       <div class="brand-actions">
@@ -645,6 +663,35 @@ $("#results").addEventListener("click", (ev) => { const li = ev.target.closest("
 document.addEventListener("click", (ev) => { if (!ev.target.closest(".search")) $("#results").hidden = true; });
 
 // ------------------------------------------------------------------ seleção
+// ------------------------------------------------------------------ folha inferior (celular)
+const isMobile = () => matchMedia("(max-width: 760px)").matches;
+function setSheet(open) {
+  const panel = $("#panel"), h = $("#sheetHandle");
+  panel.classList.toggle("collapsed", !open);
+  document.body.classList.toggle("sheet-closed", !open);
+  h.setAttribute("aria-expanded", open);
+  h.setAttribute("aria-label", open ? "Recolher o painel para ver o mapa" : "Abrir o painel");
+  if (!open) {
+    const e = state.selected;
+    $("#peekTxt").textContent = e ? `${e.nm ? titleCase(e.nm) : prettyAddr(e.e)} · ${int.format(e.s.length)} ${e.s.length === 1 ? "venda" : "vendas"}` : "Mostrar busca e detalhes";
+    $("#q").blur(); $("#results").hidden = true;
+  } else panel.scrollTop = 0;
+}
+{
+  const h = $("#sheetHandle");
+  let y0 = null, arrastou = false;
+  h.addEventListener("pointerdown", (ev) => { y0 = ev.clientY; arrastou = false; });
+  h.addEventListener("pointerup", (ev) => {
+    if (y0 == null) return;
+    const dy = ev.clientY - y0; y0 = null;
+    if (Math.abs(dy) > 28) { arrastou = true; setSheet(dy < 0); }
+  });
+  h.addEventListener("click", () => {
+    if (arrastou) { arrastou = false; return; }
+    setSheet($("#panel").classList.contains("collapsed"));
+  });
+  matchMedia("(max-width: 760px)").addEventListener("change", (m) => { if (!m.matches) setSheet(true); });
+}
 const flyPad = () => matchMedia("(max-width: 760px)").matches ? { top: 40, bottom: Math.round(innerHeight * 0.58), left: 20, right: 20 } : { top: 40, bottom: 40, left: 40, right: 40 };
 async function selectBuilding(setor, id, opts = {}) {
   const map = state.map;
@@ -659,7 +706,12 @@ async function selectBuilding(setor, id, opts = {}) {
   highlight(e);
   const h = `#ed-${setor}-${id}`;
   if (location.hash !== h) history.replaceState(null, "", h);
-  $("#panel").classList.remove("collapsed");
+  setSheet(true);
+  // no celular, se o prédio clicado ficou atrás da folha aberta, sobe o mapa
+  if (!opts.fly && map && isMobile()) {
+    const pt = map.project([e.lon, e.lat]);
+    if (pt.y > innerHeight * 0.42 - 24) map.easeTo({ center: [e.lon, e.lat], padding: flyPad(), duration: 450 });
+  }
   renderDetail();
   $("#panel").scrollTop = 0;
 }
