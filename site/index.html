@@ -91,6 +91,7 @@ body.resizing #map { pointer-events: none; }
 .eyebrow { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
 .bhead h2 { font-family: var(--font-display); font-weight: 600; font-size: 22px; line-height: 1.2; margin: 4px 0 4px; text-wrap: balance; }
 .bhead .sub { color: var(--fg-2); }
+.bhead .torres { font-size: 12.5px; margin-top: 4px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .chip { background: var(--chip); border-radius: 999px; padding: 3px 9px; font-size: 12px; color: var(--fg-2); }
 .chip.warn { background: transparent; border: 1px dashed var(--muted); }
@@ -318,10 +319,11 @@ dialog .close { float: right; }
     <li>O valor é o <b>declarado pelo comprador</b> na guia. Pode haver subdeclaração e vendas entre parentes.</li>
     <li>O R$/m² usa a <b>área construída do IPTU</b>, que nos apartamentos inclui a fração das áreas comuns. Por isso fica abaixo do R$/m² de anúncios, que usam a área privativa.</li>
     <li>Gráficos e medianas usam só <b>compra e venda do imóvel inteiro</b> (proporção ≥ 99%), com área de pelo menos 15 m² e R$/m² entre 200 e 80 mil. As outras transações aparecem na tabela em cinza.</li>
+    <li><b>Valor baixo</b>: compras e vendas por menos de 70% do valor que a Prefeitura estimava na época, e que também destoam das outras vendas do mesmo endereço naqueles anos, ficam em cinza e fora das medianas. O caso mais comum é a escritura passada anos depois, pelo preço do contrato na planta. A regra só vale em endereços com pelo menos 5 vendas e não pega todos os casos.</li>
     <li><b>Venda na planta</b>: antes de o prédio ser individualizado, as unidades são vendidas sobre o cadastro do terreno, sem área própria. Elas entram no histórico do prédio, mas não no R$/m².</li>
     <li>A data é a da transação declarada. A guia pode ser paga meses depois, então os últimos meses ainda vão receber vendas.</li>
     <li>A cor do mapa pode mostrar: o R$/m² mediano dos últimos 3 anos; a variação real (descontado o IPCA) desse R$/m² em relação a 5 anos antes, que exige pelo menos 5 vendas por quadra em cada período (3 por prédio); quantas compras e vendas a quadra teve por ano; a parte delas feita com financiamento; e o ano de construção mediano dos prédios com vendas.</li>
-    <li><b>Revendas</b> comparam a mesma unidade (o mesmo cadastro de IPTU) comprada e depois vendida de novo. Compras na planta entram quando o número do apartamento e o bloco identificam uma única unidade. Variações acima de 4 vezes ou abaixo de um terço ficam fora da mediana, porque costumam ser erro de digitação ou venda fora de mercado.</li>
+    <li><b>Revendas</b> comparam a mesma unidade (o mesmo cadastro de IPTU) comprada e depois vendida de novo. Quando há mais de uma escritura da unidade no mesmo dia, vale a de maior valor. Compras na planta entram quando o número do apartamento e o bloco identificam uma única unidade. Variações acima de 4 vezes ou abaixo de um terço ficam fora da mediana, porque costumam ser erro de digitação ou venda fora de mercado.</li>
     <li>Pontos marcados como "posição aproximada" não foram casados com um lote e estão no centro da quadra.</li>
   </ul>
   <p class="note">Dados públicos. Não há nomes de compradores ou vendedores nas planilhas da Prefeitura.</p>
@@ -382,9 +384,9 @@ function padrao(p) {
   if (t === 2) return `Vertical ${L}`;
   return "";
 }
-// índices das vendas: [data, valor, área, unidade, natureza, financ., valor financ., proporção, venal, lote/sql, uso, padrão, acc, planta]
-const S = { D: 0, V: 1, A: 2, U: 3, N: 4, F: 5, VF: 6, P: 7, VR: 8, SQL: 9, USO: 10, PAD: 11, ACC: 12, PL: 13 };
-const clean = (s) => s[S.N] === 1 && s[S.P] >= 99 && s[S.A] >= 15 && s[S.V] >= 5000 && !s[S.PL] && s[S.V] / s[S.A] >= 200 && s[S.V] / s[S.A] <= 80000;
+// índices das vendas: [data, valor, área, unidade, natureza, financ., valor financ., proporção, venal, lote/sql, uso, padrão, acc, planta, valor baixo]
+const S = { D: 0, V: 1, A: 2, U: 3, N: 4, F: 5, VF: 6, P: 7, VR: 8, SQL: 9, USO: 10, PAD: 11, ACC: 12, PL: 13, LO: 14 };
+const clean = (s) => s[S.N] === 1 && s[S.P] >= 99 && s[S.A] >= 15 && s[S.V] >= 5000 && !s[S.PL] && !s[S.LO] && s[S.V] / s[S.A] >= 200 && s[S.V] / s[S.A] <= 80000;
 
 // ------------------------------------------------------------------ estado
 const state = {
@@ -605,7 +607,7 @@ async function buscaShard(word) {
   const key = split.has(word.slice(0, 2)) ? word.slice(0, 3) : word.slice(0, 2);
   if (!busca.shards.has(key)) {
     busca.shards.set(key, getJSON(`data/busca/${key}.json.gz`)
-      .then((rows) => rows.map((r) => ({ r, h: " " + normTxt(`${r[4]} ${r[5]} ${r[6]}`) + " ", a: " " + normTxt(r[4]) + " " })))
+      .then((rows) => rows.map((r) => ({ r, h: " " + normTxt(`${r[4]} ${r[5]} ${r[6]} ${r[10] || ""}`) + " ", a: " " + normTxt(r[4]) + " " })))
       .catch((err) => { if (/404/.test(err.message)) return []; busca.shards.delete(key); throw err; }));
   }
   return busca.shards.get(key);
@@ -711,8 +713,8 @@ async function selectBuilding(setor, id, opts = {}) {
   try { await loadSetor(setor); } catch { $("#detail").innerHTML = `<p class="hint">Não foi possível carregar as vendas deste setor. Verifique a conexão e tente de novo.</p>`; return; }
   const e = state.byId.get(id);
   if (!e) { $("#detail").innerHTML = `<p class="hint">Edifício não encontrado.</p>`; return; }
-  state.selected = e; state.unit = ""; state.unitSql = ""; state.showAll = false; state.revAll = false;
-  state.rev = revendas(e);
+  state.selected = e; state.unit = ""; state.showAll = false; state.revAll = false;
+  state.un = unidadesDe(e); state.rev = revendas(e, state.un);
   if (opts.fly && map && !opts.lat) map.flyTo({ center: [e.lon, e.lat], zoom: Math.max(map.getZoom(), 16.5), speed: 1.6, padding: flyPad() });
   highlight(e);
   const h = `#ed-${setor}-${id}`;
@@ -747,7 +749,7 @@ function renderDetail() {
   const e = state.selected; if (!e) return;
   const all = e.s;
   const ok = all.filter(clean);
-  const unidades = new Set(all.map((s) => s[S.SQL] + "|" + s[S.U]));
+  const { un } = state;
   const years = all.map((s) => Math.floor(s[S.D] / 10000));
   const recent = ok.filter((s) => s[S.D] >= (Number(state.meta.ultima_venda.replace(/-/g, "")) - 30000));
   const medRec = median(recent.map((s) => deflate(s[S.V] / s[S.A], s[S.D])));
@@ -774,6 +776,7 @@ function renderDetail() {
       <div class="eyebrow">${esc(tipo)}${e.b ? " · " + esc(titleCase(e.b)) : ""}</div>
       <h2>${esc(nome || prettyAddr(e.e))}</h2>
       <div class="sub">${esc(nome ? prettyAddr(e.e) : "")}${e.cep ? (nome ? " · " : "") + "CEP " + esc(String(e.cep).padStart(8, "0").replace(/(\d{5})(\d{3})/, "$1-$2")) : ""}</div>
+      ${e.tn ? `<div class="sub torres">${listaTorres(e.tn)}</div>` : ""}
       <div class="chips">
         ${acc ? `<span class="chip">${acc}</span>` : ""}
         <span class="chip">Setor ${esc(e.setor)} · quadra ${esc(e.q)}</span>
@@ -783,7 +786,7 @@ function renderDetail() {
     </div>
     <div class="kpis">
       <div class="kpi"><span class="k">Vendas registradas</span><span class="v">${int.format(all.length)}</span><span class="d">${Math.min(...years)}–${Math.max(...years)}</span></div>
-      <div class="kpi"><span class="k">Unidades diferentes</span><span class="v">${int.format(unidades.size)}</span><span class="d">com ao menos uma venda</span></div>
+      <div class="kpi"><span class="k">Unidades diferentes</span><span class="v">${int.format(un.total)}</span><span class="d">com ao menos uma venda</span></div>
       <div class="kpi"><span class="k">R$/m² mediano, 3 anos</span><span class="v">${fmtM2(medRec)}</span><span class="d">${recent.length} ${recent.length === 1 ? "venda" : "vendas"}${real ? ", em R$ de hoje" : ""}</span></div>
       <div class="kpi"><span class="k">Variação do R$/m²</span><span class="v">${varTxt}</span><span class="d">${esc(varSub)}</span></div>
     </div>
@@ -809,18 +812,18 @@ function renderDetail() {
         <h3>Todas as transações</h3>
         <div class="filterrow">
           <label for="unitSel" class="tag">Unidade</label>
-          <select id="unitSel"><option value="">Todas (${unidades.size})</option>${[...unidades].map((u) => u.split("|")[1]).filter((v, i, a) => v && a.indexOf(v) === i).sort((a, b) => a.localeCompare(b, "pt-BR", { numeric: true })).map((u) => `<option value="${esc(u)}">${esc(u)}</option>`).join("")}</select>
+          <select id="unitSel"><option value="">Todas (${int.format(un.total)})</option>${un.total > 1 ? un.opcoes.map(([k, t]) => `<option value="${esc(k)}">${esc(t)}</option>`).join("") : ""}</select>
         </div>
       </div>
       <div class="tablewrap"><table id="tbl"></table></div>
       <button class="linkbtn more" id="moreBtn" type="button" hidden></button>
-      <p class="note">Linhas em cinza não entram no R$/m²: transações que não são compra e venda, partes de imóvel, vendas na planta ou sem área. ${real ? "Valores da tabela são os declarados, sem correção." : ""}</p>
+      <p class="note">Linhas em cinza não entram no R$/m²: transações que não são compra e venda, partes de imóvel, vendas na planta, sem área ou com valor muito abaixo do mercado ("valor baixo"). ${real ? "Valores da tabela são os declarados, sem correção." : ""}</p>
     </div>`;
   $("#detail .seg").addEventListener("click", (ev) => {
     const b = ev.target.closest("button[data-real]"); if (!b) return;
     state.real = b.dataset.real === "1"; store.set("real", state.real ? "1" : "0"); renderDetail();
   });
-  $("#unitSel").addEventListener("change", (ev) => { state.unit = ev.target.value; state.unitSql = ""; renderTable(); drawChart(); renderRevendas(); });
+  $("#unitSel").addEventListener("change", (ev) => { state.unit = ev.target.value; renderTable(); drawChart(); renderRevendas(); });
   $("#copyBtn").addEventListener("click", copiarLink);
   if (podeCompartilhar()) $("#copyBtn span").textContent = "Compartilhar";
   renderRevendas();
@@ -838,27 +841,70 @@ function chaveUnidade(c) {
   const b = t.match(/\b(?:BL|BLOCO|TORRE|TR)\s*([A-Z0-9]{1,3})\b/);
   return { ap: m[1], bl: b ? b[1] : "" };
 }
-// Cada unidade é um SQL. Vendas na planta (no SQL do terreno) entram na unidade com o mesmo
-// número de apartamento e bloco, quando só uma unidade combina.
-function revendas(e) {
-  const porSql = new Map(), planta = [];
-  e.s.forEach((s, i) => { if (s[S.PL]) planta.push(i); else { if (!porSql.has(s[S.SQL])) porSql.set(s[S.SQL], []); porSql.get(s[S.SQL]).push(i); } });
-  const chave = new Map();
+// "1008.0" é como o Excel da prefeitura grava um complemento só de números
+const complemento = (s) => String(s[S.U] || "").replace(/^(\d+)\.0$/, "$1");
+const normUn = (k, c) => (k ? k.ap + "|" + k.bl : normTxt(c));
+// Torre da unidade (e.tw), quando o endereço tem várias e o complemento não diz qual é.
+function rotuloUnidade(e, s) {
+  const c = complemento(s), t = s[S.PL] ? "" : e.tw?.[s[S.SQL]];
+  return t && !/\b(?:T|TR|TORRE|BL|BLOCO)\s*(?:\d{1,2}|[A-H])\b/.test(normTxt(c)) ? (c ? `${c} · ${t}` : t) : c;
+}
+function listaTorres(tn) {
+  const tipo = tn.every((t) => /(^| )T\d|(^| )T[A-H]$/.test(t)) ? "torres" : tn.some((t) => /(^| )Bl \w/.test(t)) ? "blocos" : "prédios";
+  const com = tn.filter((t) => !/^(T|Bl )\w{1,2}$/.test(t));
+  return `${tn.length} ${tipo} neste endereço` + (com.length ? ": " + esc(tn.slice(0, 8).map(titleCase).join(", ")) + (tn.length > 8 ? "…" : "") : "");
+}
+// A unidade é identificada pelo cadastro do IPTU (SQL), não pelo complemento, que muda de grafia
+// entre as guias e se repete entre torres. Exceções:
+//  - vários apartamentos no mesmo SQL (prédio novo ainda no cadastro antigo do terreno): SQL + número;
+//  - vendas na planta (SQL do terreno): entram na unidade com o mesmo número e bloco, quando só uma
+//    combina; senão contam pelo complemento.
+function unidadesDe(e) {
+  const chaves = new Array(e.s.length), porSql = new Map(), dona = new Map(), plantas = [];
+  e.s.forEach((s, i) => { if (s[S.PL]) plantas.push(i); else { if (!porSql.has(s[S.SQL])) porSql.set(s[S.SQL], []); porSql.get(s[S.SQL]).push(i); } });
   for (const [sql, idx] of porSql) {
-    const cont = new Map();
-    for (const i of idx) { const k = chaveUnidade(e.s[i][S.U]); if (k) { const kk = k.ap + "|" + k.bl; cont.set(kk, (cont.get(kk) || 0) + 1); } }
+    const cont = new Map(), aps = new Set(), nums = new Set(); // nums: último número de cada complemento
+    for (const i of idx) {
+      const c = complemento(e.s[i]), k = chaveUnidade(c);
+      if (k) { const kk = normUn(k); cont.set(kk, (cont.get(kk) || 0) + 1); aps.add(k.ap); }
+      const n = c.match(/\d+(?=\D*$)/); if (n) nums.add(Number(n[0]));
+    }
+    const condominio = idx.some((i) => e.s[i][S.USO] === 20 || e.s[i][S.USO] === 25);
+    const dividido = condominio ? aps.size >= 3 : aps.size >= 2 || nums.size >= 3;
+    for (const i of idx) { const c = complemento(e.s[i]); chaves[i] = dividido ? sql + "|" + normUn(chaveUnidade(c), c) : sql; }
     const top = [...cont.entries()].sort((a, b) => b[1] - a[1])[0];
-    if (top) chave.set(sql, top[0]);
+    if (top && !dividido) dona.set(sql, top[0]);
   }
-  const plantaDe = new Map();
-  for (const i of planta) {
-    const k = chaveUnidade(e.s[i][S.U]); if (!k) continue;
-    const cands = [...chave.entries()].filter(([, kk]) => { const [ap, bl] = kk.split("|"); return ap === k.ap && (!k.bl || !bl || bl === k.bl); });
-    if (cands.length === 1) { plantaDe.set(i, cands[0][0]); porSql.get(cands[0][0]).push(i); }
+  for (const i of plantas) {
+    const c = complemento(e.s[i]), k = chaveUnidade(c);
+    const cands = k ? [...dona.entries()].filter(([, kk]) => { const [ap, bl] = kk.split("|"); return ap === k.ap && (!k.bl || !bl || bl === k.bl); }) : [];
+    chaves[i] = cands.length === 1 ? cands[0][0] : "p|" + normUn(k, c);
   }
+  // rótulo de cada unidade: o complemento da venda mais recente que tenha um
+  const rot = new Map(), sqlDe = new Map();
+  e.s.forEach((s, i) => {
+    if (!s[S.PL]) sqlDe.set(chaves[i], s[S.SQL]);
+    const r = rotuloUnidade(e, s);
+    if (!rot.has(chaves[i]) || (complemento(s) && !(s[S.PL] && sqlDe.has(chaves[i])))) rot.set(chaves[i], r);
+  });
+  const vezes = new Map();
+  for (const r of rot.values()) vezes.set(r, (vezes.get(r) || 0) + 1);
+  const opcoes = [...rot].map(([k, r]) => {
+    const sql = sqlDe.get(k);
+    const cad = sql && (!r || vezes.get(r) > 1) ? `cadastro ${sql.slice(0, 4)}-${sql.slice(4)}` : "";
+    return [k, r ? r + (cad ? ` (${cad})` : "") : cad || "sem complemento"];
+  }).sort((a, b) => a[1].localeCompare(b[1], "pt-BR", { numeric: true }));
+  return { chaves, opcoes, total: rot.size };
+}
+function revendas(e, un) {
+  const por = new Map();
+  un.chaves.forEach((k, i) => { if (mercado(e.s[i]) && !k.startsWith("p|")) { if (!por.has(k)) por.set(k, []); por.get(k).push(i); } });
   const pares = [];
-  for (const [sql, idx] of porSql) {
-    const seq = idx.filter((i) => mercado(e.s[i])).sort((a, b) => e.s[a][S.D] - e.s[b][S.D]);
+  for (const [key, idx] of por) {
+    idx.sort((a, b) => e.s[a][S.D] - e.s[b][S.D] || e.s[a][S.V] - e.s[b][S.V]);
+    // Escrituras da mesma unidade no mesmo dia são uma cadeia (construtora → 1º comprador → novo
+    // dono): vale a de maior valor, que é a venda de mercado.
+    const seq = idx.filter((i, k) => k + 1 === idx.length || e.s[idx[k + 1]][S.D] !== e.s[i][S.D]);
     for (let k = 1; k < seq.length; k++) {
       const a = e.s[seq[k - 1]], b = e.s[seq[k]];
       const anos = yearFrac(b[S.D]) - yearFrac(a[S.D]);
@@ -866,32 +912,31 @@ function revendas(e) {
       const nominal = b[S.V] / a[S.V] - 1;
       const real = (b[S.V] * ipcaF(b[S.D])) / (a[S.V] * ipcaF(a[S.D])) - 1;
       const ratio = b[S.V] / a[S.V];
-      pares.push({ sql, ia: seq[k - 1], ib: seq[k], anos, nominal, real, anual: Math.pow(1 + real, 1 / anos) - 1,
-        suspeito: ratio < 0.33 || ratio > 4, unidade: b[S.U] || a[S.U] });
+      const baixa = !!(a[S.LO] || b[S.LO]), suspeito = ratio < 0.33 || ratio > 4;
+      pares.push({ key, ia: seq[k - 1], ib: seq[k], anos, nominal, real, anual: Math.pow(1 + real, 1 / anos) - 1,
+        baixa, suspeito, fora: baixa || suspeito, unidade: rotuloUnidade(e, b) || rotuloUnidade(e, a) });
     }
   }
   pares.sort((x, y) => e.s[y.ib][S.D] - e.s[x.ib][S.D]);
-  return { pares, plantaDe };
+  return { pares };
 }
 const pct = (v, casas = 0) => (v >= 0 ? "+" : "−") + Math.abs(v * 100).toLocaleString("pt-BR", { minimumFractionDigits: casas, maximumFractionDigits: casas }) + "%";
 const sinal = (v) => (v >= 0 ? "pos" : "neg");
-function unitMatch(s, i) {
-  if (state.unitSql) return (!s[S.PL] && s[S.SQL] === state.unitSql) || state.rev?.plantaDe.get(i) === state.unitSql;
-  if (state.unit) return s[S.U] === state.unit;
-  return true;
-}
-const unitAtivo = () => !!(state.unit || state.unitSql);
+const unitMatch = (i) => !state.unit || state.un.chaves[i] === state.unit;
+const unitAtivo = () => !!state.unit;
+const BAIXO = "Valor declarado muito abaixo do mercado da época. Costuma ser escritura passada anos depois, pelo preço do contrato na planta.";
 function renderRevendas() {
   const e = state.selected, sec = $("#revSec"); if (!sec) return;
   const { pares } = state.rev;
-  const validos = pares.filter((p) => !p.suspeito);
-  const unidades = new Set(pares.map((p) => p.sql)).size;
+  const validos = pares.filter((p) => !p.fora), fora = pares.length - validos.length;
+  const unidades = new Set(pares.map((p) => p.key)).size;
   let resumo;
   if (!pares.length) resumo = `<p class="note">Nenhuma unidade deste endereço foi comprada e revendida no período, considerando só compra e venda do imóvel inteiro.</p>`;
   else {
     const anual = median(validos.map((p) => p.anual)), anos = median(validos.map((p) => p.anos));
     resumo = `<p class="revsum"><b>${pares.length} ${pares.length === 1 ? "revenda" : "revendas"}</b> de ${unidades} ${unidades === 1 ? "unidade" : "unidades"}.` +
-      (validos.length ? ` Valorização mediana acima da inflação: <b class="${sinal(anual)}">${pct(anual, 1)} ao ano</b>, com o imóvel mantido por ${anos.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} anos (mediana).` : "") + `</p>`;
+      (validos.length ? ` Valorização mediana acima da inflação: <b class="${sinal(anual)}">${pct(anual, 1)} ao ano</b>, com o imóvel mantido por ${anos.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} anos (mediana).` : "") +
+      (fora ? ` ${fora === 1 ? "Uma, em cinza, fica" : `${fora}, em cinza, ficam`} fora da conta.` : "") + `</p>`;
   }
   const LIM = 8;
   const lista = state.revAll ? pares : pares.slice(0, LIM);
@@ -902,21 +947,21 @@ function renderRevendas() {
     ${pares.length ? `<div class="tablewrap"><table id="revTbl"><thead><tr><th>Unidade</th><th>Compra</th><th>Revenda</th><th class="n">Anos</th><th class="n">Nominal</th><th class="n">Acima da inflação</th></tr></thead>
     <tbody>${lista.map((p, k) => {
       const a = e.s[p.ia], b = e.s[p.ib];
-      return `<tr data-k="${k}" class="${p.suspeito ? "dim" : ""}${state.unitSql === p.sql ? " hl" : ""}" title="${p.suspeito ? "Variação muito grande; provável erro ou venda fora de mercado. Fica fora da mediana." : "Clique para ver só esta unidade"}">
+      return `<tr data-k="${k}" class="${p.fora ? "dim" : ""}${state.unit === p.key ? " hl" : ""}" title="${p.baixa ? BAIXO + " Fica fora da mediana." : p.suspeito ? "Variação muito grande; provável erro ou venda fora de mercado. Fica fora da mediana." : "Clique para ver só esta unidade"}">
         <td>${esc(p.unidade || "—")}</td>
-        <td>${fmtDate(a[S.D]).slice(3)} · ${curto(a[S.V])}${a[S.PL] ? ` <span class="tag">na planta</span>` : ""}</td>
-        <td>${fmtDate(b[S.D]).slice(3)} · ${curto(b[S.V])}</td>
+        <td>${fmtDate(a[S.D]).slice(3)} · ${curto(a[S.V])}${a[S.PL] ? ` <span class="tag">na planta</span>` : ""}${a[S.LO] ? ` <span class="tag">valor baixo</span>` : ""}</td>
+        <td>${fmtDate(b[S.D]).slice(3)} · ${curto(b[S.V])}${b[S.LO] ? ` <span class="tag">valor baixo</span>` : ""}</td>
         <td class="n">${p.anos.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}</td>
         <td class="n">${pct(p.nominal)}</td>
         <td class="n"><span class="${sinal(p.real)}">${pct(p.real)}</span> <span class="tag">(${pct(p.anual, 1)}/ano)</span></td></tr>`;
     }).join("")}</tbody></table></div>
     ${pares.length > LIM ? `<button class="linkbtn more" id="revMore" type="button">${state.revAll ? "Mostrar menos" : `Mostrar as ${pares.length} revendas`}</button>` : ""}
-    <p class="note">Mesma unidade comprada e depois vendida de novo (compra e venda do imóvel inteiro). "Acima da inflação" corrige os dois valores pelo IPCA. Clique numa linha para ver só aquela unidade no gráfico e na tabela.</p>` : ""}`;
+    <p class="note">Mesma unidade comprada e depois vendida de novo (compra e venda do imóvel inteiro). "Acima da inflação" corrige os dois valores pelo IPCA. Em cinza, o que fica fora da mediana: variações extremas e transações com valor muito abaixo do mercado, em geral escrituras passadas anos depois pelo preço do contrato na planta. Clique numa linha para ver só aquela unidade no gráfico e na tabela.</p>` : ""}`;
   const tb = $("#revTbl tbody");
   if (tb) tb.onclick = (ev) => {
     const tr = ev.target.closest("tr[data-k]"); if (!tr) return;
     const p = lista[+tr.dataset.k];
-    state.unitSql = state.unitSql === p.sql ? "" : p.sql; state.unit = ""; $("#unitSel").value = "";
+    state.unit = state.unit === p.key ? "" : p.key; $("#unitSel").value = state.unit;
     renderRevendas(); renderTable(); drawChart();
   };
   const more = $("#revMore"); if (more) more.onclick = () => { state.revAll = !state.revAll; renderRevendas(); };
@@ -956,9 +1001,9 @@ async function copiarLink() {
 function renderTable() {
   const e = state.selected;
   let rows = e.s.map((s, i) => ({ s, i }));
-  if (unitAtivo()) rows = rows.filter((r) => unitMatch(r.s, r.i));
+  if (unitAtivo()) rows = rows.filter((r) => unitMatch(r.i));
   const k = state.sort.k, dir = state.sort.dir;
-  const val = { d: (s) => s[S.D], u: (s) => s[S.U], a: (s) => s[S.A], v: (s) => s[S.V], m: (s) => clean(s) ? s[S.V] / s[S.A] : -1 }[k];
+  const val = { d: (s) => s[S.D], u: (s) => rotuloUnidade(e, s), a: (s) => s[S.A], v: (s) => s[S.V], m: (s) => clean(s) ? s[S.V] / s[S.A] : -1 }[k];
   rows.sort((a, b) => { const x = val(a.s), y = val(b.s); return (x > y ? 1 : x < y ? -1 : 0) * dir; });
   const LIM = 60;
   const shown = state.showAll ? rows : rows.slice(0, LIM);
@@ -966,8 +1011,8 @@ function renderTable() {
   $("#tbl").innerHTML = `<thead><tr>${th("d", "Data")}${th("u", "Unidade")}${th("a", "Área", 1)}${th("v", "Valor", 1)}${th("m", "R$/m²", 1)}<th>Tipo</th><th>Financ.</th></tr></thead>
   <tbody>${shown.map(({ s, i }) => {
     const c = clean(s);
-    const tipo = s[S.PL] ? "Na planta" : (NAT[s[S.N]] || "Outro") + (s[S.P] < 99 ? ` (${s[S.P].toLocaleString("pt-BR")}%)` : "");
-    return `<tr data-i="${i}" class="${c ? "" : "dim"}"><td>${fmtDate(s[S.D])}</td><td>${esc(s[S.U] || "—")}</td><td class="n">${s[S.A] ? int.format(s[S.A]) + " m²" : "—"}</td>
+    const tipo = s[S.PL] ? "Na planta" : (NAT[s[S.N]] || "Outro") + (s[S.P] < 99 ? ` (${s[S.P].toLocaleString("pt-BR")}%)` : "") + (s[S.LO] ? " · valor baixo" : "");
+    return `<tr data-i="${i}" class="${c ? "" : "dim"}"${s[S.LO] ? ` title="${BAIXO}"` : ""}><td>${fmtDate(s[S.D])}</td><td>${esc(rotuloUnidade(e, s) || "—")}</td><td class="n">${s[S.A] ? int.format(s[S.A]) + " m²" : "—"}</td>
       <td class="n">${fmtBRL(s[S.V])}</td><td class="n">${c ? int.format(Math.round(s[S.V] / s[S.A])) : "—"}</td><td>${esc(tipo)}</td><td>${esc(FIN[s[S.F]] ?? "")}</td></tr>`;
   }).join("")}</tbody>`;
   const more = $("#moreBtn");
@@ -983,8 +1028,9 @@ function renderTable() {
   $("#tbl tbody").onmouseleave = () => pulsePoint(-1);
   $("#tbl tbody").onclick = (ev) => {
     const tr = ev.target.closest("tr[data-i]"); if (!tr) return;
-    const u = state.selected.s[+tr.dataset.i][S.U]; if (!u) return;
-    state.unit = state.unit === u ? "" : u; state.unitSql = ""; $("#unitSel").value = state.unit; renderTable(); drawChart(); renderRevendas();
+    if (state.un.total < 2) return;
+    const u = state.un.chaves[+tr.dataset.i];
+    state.unit = state.unit === u ? "" : u; $("#unitSel").value = state.unit; renderTable(); drawChart(); renderRevendas();
   };
 }
 
@@ -1020,8 +1066,8 @@ function drawChart() {
       <text x="${m.l - 6}" y="${Y(v) + 3.5}" text-anchor="end">${v >= 1000 ? (v / 1000).toLocaleString("pt-BR") + " mil" : v}</text>`).join("")}
     ${xt.map((y) => `<text x="${X(y)}" y="${H - 6}" text-anchor="middle">${y}</text>`).join("")}
     ${sm.length > 1 ? `<path d="${line(sm)}" fill="none" stroke="var(--muted)" stroke-width="1.6" stroke-dasharray="4 3"/>` : ""}
-    <g>${chartPts.map((p) => `<circle data-i="${p.i}" cx="${p.px.toFixed(1)}" cy="${p.py.toFixed(1)}" r="${unitAtivo() && unitMatch(p.s, p.i) ? 5 : 3.4}"
-      fill="${accent}" fill-opacity="${unitAtivo() ? (unitMatch(p.s, p.i) ? 1 : 0.15) : 0.55}" stroke="var(--panel)" stroke-width="1"/>`).join("")}</g>
+    <g>${chartPts.map((p) => `<circle data-i="${p.i}" cx="${p.px.toFixed(1)}" cy="${p.py.toFixed(1)}" r="${unitAtivo() && unitMatch(p.i) ? 5 : 3.4}"
+      fill="${accent}" fill-opacity="${unitAtivo() ? (unitMatch(p.i) ? 1 : 0.15) : 0.55}" stroke="var(--panel)" stroke-width="1"/>`).join("")}</g>
     ${ann.length > 1 ? `<path d="${line(ann)}" fill="none" stroke="var(--fg)" stroke-width="2" stroke-linejoin="round"/>` : ""}
     ${ann.map((d) => `<circle cx="${X(d.y + 0.5)}" cy="${Y(d.m)}" r="3" fill="var(--fg)" stroke="var(--panel)" stroke-width="1.5"/>`).join("")}
     <circle id="hov" r="6" fill="none" stroke="var(--select)" stroke-width="2.5" visibility="hidden"/>
@@ -1032,7 +1078,7 @@ function drawChart() {
     if (!p) { tip.hidden = true; hov.setAttribute("visibility", "hidden"); return; }
     hov.setAttribute("cx", p.px); hov.setAttribute("cy", p.py); hov.setAttribute("visibility", "visible");
     const s = p.s;
-    tip.innerHTML = `<span>${fmtDate(s[S.D])} · ${esc(s[S.U] || "unidade sem complemento")}</span><b>${fmtBRL(s[S.V])} · ${int.format(s[S.A])} m²</b>
+    tip.innerHTML = `<span>${fmtDate(s[S.D])} · ${esc(rotuloUnidade(e, s) || "unidade sem complemento")}</span><b>${fmtBRL(s[S.V])} · ${int.format(s[S.A])} m²</b>
       <span>R$ ${int.format(Math.round(s[S.V] / s[S.A]))}/m²${state.real ? ` · R$ ${int.format(Math.round(p.y))}/m² hoje` : ""}</span>`;
     tip.hidden = false;
     const r = svg.getBoundingClientRect(), sx = r.width / W;
@@ -1044,7 +1090,7 @@ function drawChart() {
   hit.addEventListener("pointerleave", () => show(null));
   hit.addEventListener("click", (ev) => {
     const r = svg.getBoundingClientRect(), k = W / r.width; const p = near((ev.clientX - r.left) * k, (ev.clientY - r.top) * k);
-    if (p && p.s[S.U]) { state.unit = state.unit === p.s[S.U] ? "" : p.s[S.U]; state.unitSql = ""; $("#unitSel").value = state.unit; renderTable(); drawChart(); renderRevendas(); }
+    if (p && state.un.total > 1) { const u = state.un.chaves[p.i]; state.unit = state.unit === u ? "" : u; $("#unitSel").value = state.unit; renderTable(); drawChart(); renderRevendas(); }
   });
   state._show = show;
 }

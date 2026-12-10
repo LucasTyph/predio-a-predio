@@ -64,6 +64,9 @@ Passos do pipeline, na ordem (`atualizar.py` chama todos):
 - Cada linha do ITBI tem o SQL do imóvel (setor, quadra, lote, dígito). As unidades de um condomínio têm SQLs diferentes, mas compartilham o endereço.
 - O edifício é o par logradouro + número dentro da quadra fiscal. Isso também agrupa as vendas na planta, feitas no SQL do terreno antes da individualização.
 - A posição vem do lote do GeoSampa com o mesmo número na mesma quadra (preferindo o lote de condomínio). Casas sem número casado usam o próprio SQL. O que sobra fica no centro da quadra e aparece como "posição aproximada" (cerca de 4%).
+- A unidade é identificada pelo SQL, não pelo complemento, que muda de grafia entre as guias ("3VG", "3VGS") e se repete entre torres. Exceção: terrenos em que vários apartamentos ainda dividem o SQL antigo, onde a chave é SQL + número do apartamento.
+- Quando um endereço tem várias torres ou prédios com nomes diferentes, o título é o nome do condomínio (se as guias o citarem) ou o próprio endereço, e cada unidade mostra a sua torre.
+- Nas revendas, se a mesma unidade tem mais de uma escritura no mesmo dia, vale a de maior valor.
 
 ## O que o site mostra
 
@@ -75,3 +78,5 @@ Passos do pipeline, na ordem (`atualizar.py` chama todos):
 ## Filtros de preço
 
 Gráficos e medianas usam só compra e venda do imóvel inteiro (proporção ≥ 99%), com área construída de pelo menos 15 m², valor de pelo menos R$ 5 mil e R$/m² entre 200 e 80 mil. A área é a do IPTU, que em apartamentos inclui a fração das áreas comuns, então o R$/m² fica abaixo do de anúncios.
+
+Também ficam de fora as vendas com "valor baixo", em geral escrituras passadas anos depois pelo preço do contrato na planta: menos de 70% do valor venal de referência da época e 40% ou mais abaixo do que as vendas mais caras do mesmo endereço, naqueles anos, pagaram em relação a essa referência. A regra (`marca_baixas` em `build_site_data.py`) ignora endereços com menos de 5 vendas e aqueles em que marcaria mais de 40% delas.

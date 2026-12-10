@@ -15,6 +15,7 @@ inclusive as vendas na planta feitas antes da individualização (registradas no
 
 Uso: python -I pipeline/build_site_data.py
 """
+import difflib
 import gzip
 import json
 import math
@@ -75,6 +76,7 @@ def round_coord(v):
 # ---------------------------------------------------------------- ITBI
 def carrega_itbi():
     df = pd.read_parquet(INTERIM / "itbi.parquet")
+    garagens = nomes_garagens(df)
     planta = (df["uso"] == 0) & df["complemento"].str.contains(APTO_RE, regex=True)
     df = df[df["uso"].isin(USOS_RESIDENCIAIS) | planta].copy()
     df["planta"] = planta[df.index]
@@ -95,7 +97,7 @@ def carrega_itbi():
     m2 = df["valor"] / df["area_construida"]
     ok &= m2.between(200, 80000)
     df["m2"] = np.where(ok, m2, np.nan)
-    return df
+    return df, garagens
 
 
 # ---------------------------------------------------------------- lotes
@@ -202,14 +204,191 @@ def nome_edificio(refs, bairros):
     return ""
 
 
+# ---------------------------------------------------------------- torres de um mesmo endereço
+# letra só vale separada ("T E" é torre E; o "TE" de "BEM TE VI" não)
+TORRE_RE = re.compile(r"\b(TORRE|TR|T|BLOCO|BL)(?:[\s.\-]*([0-9]{1,2})|[\s.\-]+([A-H]))\b")
+CONDO_RE = re.compile(r"\b(?:COND|CONDOMINIO)\b\.?\s+(.+)")
+CD_RE = re.compile(r"\bCD\s+(.+)")  # "CD" só vale no nome do prédio: no bairro costuma ser "Cidade"
+
+
+def nomes_garagens(df):
+    """{chave do edifício: Counter das referências das vagas de garagem que citam o condomínio}."""
+    g = df[df["uso"].isin([23, 24]) & df["referencia"].str.contains(r"\b(?:CD|COND|CONDOMINIO)\b", regex=True)]
+    out = {}
+    for sql, logr, num, ref in zip(g["sql"], g["logradouro"], g["numero"], g["referencia"]):
+        out.setdefault((sql[:3], sql[3:6], norm_logr(logr), fmt_num(num)), Counter())[ref] += 1
+    return out
+
+
+GENERICAS = set("E A O DE DA DO DAS DOS EM COM DEP DEPS DP DPS DEPOSITO VG VGS VAGA VAGAS SS SUBSOLO LAZER AND ANDAR "
+                "RESIDENCIAL RES RESID EDIFICIO EDIF ED COND CONDOMINIO CD CLUBE CLUB FDS FUNDOS AP APTO APTOS APART "
+                "DUPLEX COBERTURA COB LOJA SETOR ENT ENTRADA RUA BLOCO BLOCOS BL TORRE TORRES".split())
+
+
+def limpa_nome(s):
+    """Nome sem a torre e sem sobras: 'RESID AMERICA BL C' -> 'RESID AMERICA'; 'BL A E DEP' -> ''."""
+    s = re.sub(r"[^A-Z0-9À-Ü ]", " ", TORRE_RE.sub(" ", s.upper()))
+    s = re.sub(r"\s+", " ", s).strip()
+    proprio = [w for w in s.split() if w not in GENERICAS and re.search(r"[A-ZÀ-Ü]{2}", w)]
+    return s if any(len(w) >= 3 for w in proprio) else ""
+
+
+def rotulo_torre(ref):
+    m = TORRE_RE.search(ref.upper())
+    if not m:
+        return ""
+    return ("T" if m[1].startswith("T") else "Bl ") + ((m[2] or m[3]).lstrip("0") or "0")
+
+
+def sem_tipo(nome):
+    return re.sub(r"^(?:EDIFICIO|EDIF|ED|E)\s+", "", nome)
+
+
+def predios_distintos(g):
+    """{SQL: nome do prédio} quando o endereço tem prédios com nomes diferentes e sem número de torre
+    (ED MACIEIRA, ED PEREIRA, ED NOGUEIRA...). Cada nome precisa ter 5 ou mais unidades e 15% delas;
+    nomes parecidos contam como um só, porque costumam ser grafias do mesmo prédio."""
+    por_sql = {}
+    for r in g:
+        if r["planta"] or r["uso"] not in (20, 25) or not re.match(r"(?:EDIFICIO|EDIF|ED)\b", r["referencia"].upper()):
+            continue
+        nome = sem_tipo(limpa_nome(r["referencia"]))
+        if nome:
+            por_sql.setdefault(r["sql"][6:], Counter())[nome] += 1
+    de = {k: c.most_common(1)[0][0] for k, c in por_sql.items()}
+    cont = Counter(de.values())
+    nomes = []
+    for n, q in cont.most_common():
+        if q < 5 or q < 0.15 * len(de):
+            break
+        if any(n in m or m in n or difflib.SequenceMatcher(None, n, m).ratio() >= 0.7 for m in nomes):
+            return None
+        nomes.append(n)
+    if len(nomes) < 2 or sum(cont[n] for n in nomes) < 0.8 * len(de):
+        return None
+    return {k: n for k, n in de.items() if n in nomes}
+
+
+def identifica_torres(g, refs_garagem, atual):
+    """Para endereços com mais de uma torre: nome do condomínio e torre de cada unidade.
+
+    Só age quando as guias citam pelo menos duas torres, cada uma em duas vendas ou mais; nos
+    outros endereços devolve None e nada muda. `atual` é o nome que o endereço teria sem isso."""
+    cont, por_sql, nomes_t, bases = Counter(), {}, {}, Counter()
+    for r in g:
+        if r["planta"]:
+            continue
+        t = rotulo_torre(r["referencia"]) or rotulo_torre(r["bairro"])
+        if not t:
+            continue
+        cont[t] += 1
+        por_sql.setdefault(r["sql"][6:], Counter())[t] += 1
+        base = limpa_nome(r["referencia"]) if rotulo_torre(r["referencia"]) else ""
+        nomes_t.setdefault(t, Counter())[base] += 1
+        if base:
+            bases[base] += 1
+    torres = sorted(t for t, n in cont.items() if n >= 2)
+    nomeados = None
+    if len(torres) < 2 or sum(cont.values()) < 0.5 * len(g):
+        nomeados = predios_distintos(g)
+        if nomeados:
+            torres = sorted(set(nomeados.values()))
+            por_sql = {k: Counter([n]) for k, n in nomeados.items()}
+            bases = Counter(f"ED {n}" for n in nomeados.values())
+            nomes_t = {n: Counter([n]) for n in torres}
+    if len(torres) < 2:
+        return None
+    torres.sort(key=lambda t: (t.rstrip("0123456789"), int(re.sub(r"\D", "", t) or 0)))
+
+    # nome do condomínio, quando as guias citam ("CD MONTSERRAT", "COND GREEN VILLAGE")
+    condo = Counter()
+    for textos, regs in (([r["referencia"] for r in g], (CONDO_RE, CD_RE)), ([r["bairro"] for r in g], (CONDO_RE,))):
+        for t in textos:
+            for rx in regs:
+                m = rx.search(t.upper())
+                if m:
+                    condo[limpa_nome(m[1])] += 1
+    for ref, n in (refs_garagem or {}).items():
+        m = CONDO_RE.search(ref.upper()) or CD_RE.search(ref.upper())
+        if m:
+            condo[limpa_nome(m[1])] += n
+    condo.pop("", None)
+
+    grupos = {}
+    for b, n in bases.items():
+        grupos.setdefault(sem_tipo(b), Counter())[b] += n
+    total = sum(bases.values())
+    por_nome = sorted(grupos.items(), key=lambda kv: -sum(kv[1].values()))
+    relevantes = [k for k, c in por_nome if sum(c.values()) >= 0.1 * total]
+    # sem pista melhor, fica o nome atual, só que sem a torre ("ED MATARAZZO BL B" -> "ED MATARAZZO")
+    nome = limpa_nome(atual) if TORRE_RE.search(atual.upper()) else atual
+    if condo and condo.most_common(1)[0][1] >= max(3, 0.05 * len(g)):
+        achado = condo.most_common(1)[0][0]
+        # se o nome atual já é o do condomínio, não mexe
+        if achado not in atual.upper() or TORRE_RE.search(atual.upper()):
+            nome = "CONDOMÍNIO " + achado
+    elif not nomeados and total < max(4, 0.1 * len(g)):
+        pass  # poucas guias trazem o nome da torre: não dá para confiar
+    elif sum(por_nome[0][1].values()) >= 0.8 * total:
+        nome = por_nome[0][1].most_common(1)[0][0]
+    elif len(relevantes) == 2:
+        nome = " E ".join(grupos[k].most_common(1)[0][0] for k in relevantes)
+    elif len(relevantes) > 2:
+        nome = ""  # torres com nomes diferentes e sem nome comum: o título vira o endereço
+
+    lista = []
+    for t in torres:
+        base = sem_tipo(nomes_t[t].most_common(1)[0][0])
+        comum = base and base in nome and len(relevantes) < 2
+        lista.append(t if nomeados or not base or comum else f"{base} {t}")
+    bairros = [re.sub(r"\s*\b(?:CD|COND|CONDOMINIO)\b.*$", "", r["bairro"]).strip() for r in g]
+    return {
+        "nome": nome,
+        "bairro": moda([b for b in bairros if not re.search(r"\b(ED|COND|AP|BL|BLOCO|TORRE)\b", b)]),
+        "nomes": lista,
+        "por_sql": {k: c.most_common(1)[0][0] for k, c in por_sql.items() if c.most_common(1)[0][0] in torres},
+        "busca": " ".join(sorted({f"{b} {t}" if b and b != t else t for t in torres for b in [nomes_t[t].most_common(1)[0][0]]})),
+    }
+
+
+# ---------------------------------------------------------------- vendas abaixo do mercado
+def marca_baixas(g, nz):
+    """Marca (r["baixa"]) e tira das estatísticas de preço as vendas com valor muito abaixo do mercado.
+
+    O caso típico é a escritura passada anos depois pelo preço do contrato na planta. Duas condições:
+    valor abaixo de 70% do venal de referência da época e, como essa referência às vezes está acima do
+    mercado, também 40% ou mais abaixo do que pagaram em relação a ela as vendas mais caras (quartil de
+    cima) do mesmo endereço em volta daquela data. Ficam de fora os endereços com menos de 5 vendas e
+    aqueles em que a regra marcaria mais de 40% delas."""
+    cs = [r for r in g if not math.isnan(r["m2"]) and nz(r["venal_ref"]) > 0]
+    if len(cs) < 5:
+        return
+    razao = np.array([r["valor"] / r["venal_ref"] for r in cs])
+    t = np.array([r["dnum"] // 10000 + (r["dnum"] // 100 % 100) / 12 for r in cs])
+    baixas = []
+    for i in np.flatnonzero(razao < 0.7):
+        dist = np.abs(t - t[i])
+        dist[i] = np.inf
+        for janela in (3, 5):
+            viz = razao[dist <= janela]
+            if len(viz) >= 3:
+                if razao[i] < 0.6 * np.percentile(viz, 75):
+                    baixas.append(cs[i])
+                break
+    if len(baixas) <= 0.4 * len(cs):
+        for r in baixas:
+            r["baixa"] = True
+            r["m2"] = math.nan
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     print("lendo ITBI...", flush=True)
-    df = carrega_itbi()
+    df, garagens = carrega_itbi()
     print("vendas residenciais", len(df), flush=True)
     quadras_gj, quadra_cent = carrega_quadras()
 
-    df = df.sort_values("data")
+    df = df.sort_values("data", kind="stable")
     df["bkey"] = list(zip(df["setor"], df["quadra"], df["logr_n"], df["num"]))
 
     busca = []
@@ -253,13 +432,14 @@ def main():
         grupos = {}
         for r in recs:
             grupos.setdefault(r["bkey"], []).append(r)
-        loc = localiza([(k, {"lote": {r["lote"] for r in g}}) for k, g in grupos.items()], lotes, quadra_cent)
+        loc = localiza([(k, {"lote": [x for x, _ in sorted(Counter(r["lote"] for r in g).items(), key=lambda kv: (-kv[1], kv[0]))]}) for k, g in grupos.items()], lotes, quadra_cent)
         edificios = []
         qvals = {}
         qrows = {}
         qacc = {}
         for key, g in grupos.items():
             _, quadra, _, num = key
+            marca_baixas(g, nz)
             qrows.setdefault(quadra, []).extend(g)
             for r in g:
                 if r["dnum"] >= corte and not math.isnan(r["m2"]):
@@ -283,6 +463,9 @@ def main():
             nome = nome_edificio([r["referencia"] for r in g], [r["bairro"] for r in g])
             logr = moda([r["logradouro"] for r in g])
             bairro = moda([r["bairro"] for r in g if not re.search(r"\b(ED|COND|AP|BL)\b", r["bairro"])])
+            torres = identifica_torres(g, garagens.get(key), nome)
+            if torres:
+                nome, bairro = torres["nome"], torres["bairro"]
             ceps = [str(int(r["cep"])) for r in g if nz(r["cep"]) > 0]
             vendas = [[
                 r["dnum"], round(float(r["valor"]), 2), round(float(nz(r["area_construida"])), 1),
@@ -290,16 +473,19 @@ def main():
                 round(float(nz(r["proporcao"], 100)), 2), round(float(nz(r["venal_ref"])), 2), r["sql"][6:],
                 int(nz(r["uso"])), int(nz(r["padrao"])), int(r["acc"]) if nz(r["acc"]) > 1800 else 0,
                 1 if r["planta"] else 0,
-            ] for r in g]
+                # 14: valor bem abaixo do mercado (só aparece quando é o caso)
+            ] + ([1] if r.get("baixa") else []) for r in g]
             endereco = f"{logr}, {num}" if num else f"{logr}, s/n"
             edificios.append({
                 "id": bid, "q": quadra, "e": endereco, "nm": nome, "b": bairro,
                 "cep": moda(ceps), "lat": round_coord(lat), "lon": round_coord(lon), "loc": how,
                 "v": 1 if vert else 0, "u": unidades, "acc": acc,
                 "m2": round(med_rec) if med_rec else None, "s": vendas,
+                **({"tn": torres["nomes"], "tw": torres["por_sql"]} if torres else {}),
             })
             busca.append([bid, setor, round_coord(lat), round_coord(lon), endereco, nome, bairro, len(g),
-                          1 if vert else 0, round(med_rec) if med_rec else None])
+                          1 if vert else 0, round(med_rec) if med_rec else None]
+                         + ([torres["busca"]] if torres else []))
             m2p = round(med_rec) if med_rec else None
             tiles.write(feature({"type": "Point", "coordinates": [round_coord(lon), round_coord(lat)]},
                                 {"id": bid, "s": setor, "n": len(g), "v": 1 if vert else 0,
@@ -473,7 +659,7 @@ def escreve_busca(busca, limite=6000):
     pal = []
     por2 = {}
     for i, r in enumerate(busca):
-        toks = {t for t in norm_busca(f"{r[4]} {r[5]} {r[6]}").split() if len(t) >= 3 and not t.isdigit()}
+        toks = {t for t in norm_busca(f"{r[4]} {r[5]} {r[6]} {r[10] if len(r) > 10 else ''}").split() if len(t) >= 3 and not t.isdigit()}
         pal.append(toks)
         for t in toks:
             por2.setdefault(t[:2], set()).add(i)
