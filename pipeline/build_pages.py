@@ -40,6 +40,9 @@ SKELETON = """<!doctype html>
 <body>
 """
 
+# Só na versão publicada: o servidor local (serve.py) não manda visitas para o Cloudflare.
+ANALYTICS = """<!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "d5ba01c4d48946c8813ebbbc3cfa450f"}'></script><!-- End Cloudflare Web Analytics -->"""
+
 
 def pagina():
     try:
@@ -47,7 +50,7 @@ def pagina():
     except (OSError, KeyError, ValueError):
         versao = "1"
     head = SKELETON.replace("{descricao}", DESCRICAO).replace("{url}", SITE_URL).replace("{versao}", versao)
-    return head +(SITE / "index.html").read_text(encoding="utf-8") + "\n</body>\n</html>\n"
+    return head + (SITE / "index.html").read_text(encoding="utf-8") + "\n" + ANALYTICS + "\n</body>\n</html>\n"
 
 
 def main():
