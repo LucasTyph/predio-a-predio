@@ -58,9 +58,11 @@ def main():
         shutil.rmtree(DIST)
     DIST.mkdir()
     (DIST / "index.html").write_text(pagina(), encoding="utf-8")
-    arquivos = [SITE / "data" / "meta.json", SITE / "data" / "busca" / "index.json",
+    arquivos = [SITE / "data" / "meta.json", SITE / "data" / "fontes.json", SITE / "data" / "busca" / "index.json",
                 *SITE.glob("data/**/*.json.gz"), *SITE.glob("glyphs/**/*.pbf"), SITE / "tiles" / "mapa.pmtiles", SITE / "og.jpg"]
     for src in arquivos:
+        if src.name == "fontes.json" and not src.exists():  # só existe depois de download_itbi.py
+            continue
         dst = DIST / src.relative_to(SITE)
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)

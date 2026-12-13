@@ -8,6 +8,7 @@ Uso: python -I pipeline/download_itbi.py [--force]
   --force  baixa de novo mesmo os arquivos que já existem
 """
 import hashlib
+import json
 import re
 import sys
 import time
@@ -17,6 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "data" / "raw" / "itbi"
+FONTES = ROOT / "site" / "data" / "fontes.json"
 PAGE = "https://prefeitura.sp.gov.br/web/fazenda/w/acesso_a_informacao/31501"
 UA = {"User-Agent": "Mozilla/5.0 (compatible; predio-a-predio/1.0)"}
 
@@ -80,6 +82,9 @@ def main():
         if p.name not in atuais:
             p.unlink()
             print("removido (não está mais na página)", p.name, flush=True)
+    # vai junto com o site publicado; checar_fontes.py compara com a página para saber se há planilha nova
+    FONTES.parent.mkdir(parents=True, exist_ok=True)
+    FONTES.write_text(json.dumps({"itbi": sorted(lista)}, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":

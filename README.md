@@ -12,14 +12,16 @@ Site: https://lucastyph.github.io/predio-a-predio/
 
 - **Data:** São Paulo's real estate transfer tax records (*ITBI*, about 2 million residential sales), parcel and block geometry from the city's GeoSampa portal, and the IPCA inflation index from Brazil's Central Bank. All sources are public; the records contain no buyer or seller names.
 - **How it works:** Python scripts in `pipeline/` download the sources, group sales into buildings by address, and produce a static site. The map is a vector tile archive (PMTiles, built with tippecanoe), so browsers only download the visible area. No server or database is needed.
-- **Updates:** a GitHub Actions workflow rebuilds everything on the 10th of each month and deploys it to GitHub Pages. No data is stored in the repository.
+- **Updates:** a daily GitHub Actions check looks for new spreadsheets on the city's page and, when there is one, rebuilds everything and deploys it to GitHub Pages (there is also a full rebuild on the 10th of each month). No data is stored in the repository.
 - **Run locally:** `pip install -r requirements.txt`, then `python -I pipeline/atualizar.py --pages` and `python -I pipeline/serve.py` (http://localhost:8765). The tile step needs tippecanoe 2.x.
 
 Prices use the value declared on the tax form and the floor area from the property tax (IPTU) register, which includes a share of common areas, so price per m² runs lower than in listings. The rest of this README, the code comments and the site are in Portuguese.
 
 ## Atualização automática
 
-O workflow [`.github/workflows/atualizar.yml`](.github/workflows/atualizar.yml) roda todo dia 10 (e a cada push que mexe no site ou no pipeline). Ele baixa tudo de novo, processa e publica no GitHub Pages. Para rodar na hora: aba **Actions** → **Atualizar dados e publicar** → **Run workflow**.
+O workflow [`.github/workflows/checar.yml`](.github/workflows/checar.yml) roda todo dia e compara os links de planilhas da página da Fazenda com `data/fontes.json` do site publicado. Quando aparece planilha nova, ele dispara a atualização completa. Ele também reativa os agendamentos, que o GitHub desliga depois de 60 dias sem commits.
+
+O workflow [`.github/workflows/atualizar.yml`](.github/workflows/atualizar.yml) faz a atualização completa: quando a checagem pede, todo dia 10 (como garantia) e a cada push que mexe no site ou no pipeline. Ele baixa tudo de novo, processa e publica no GitHub Pages. Para rodar na hora: aba **Actions** → **Atualizar dados e publicar** → **Run workflow**.
 
 Nenhum dado fica no repositório: as fontes somam uns 900 MB e o site gerado uns 140 MB, então o Actions recria tudo a cada execução (cerca de 25 minutos).
 
@@ -50,6 +52,8 @@ Passos do pipeline, na ordem (`atualizar.py` chama todos):
 | `build_tiles.py` | Gera o mapa em tiles vetoriais (`site/tiles/mapa.pmtiles`) com o tippecanoe |
 | `build_og.py` | Gera a imagem de prévia para links compartilhados (`site/og.jpg`) |
 | `build_pages.py` | Monta `dist/` para o GitHub Pages |
+
+Fora dessa sequência, `checar_fontes.py` compara as planilhas da página da Fazenda com as do site publicado; é o que a checagem diária usa.
 
 `site/index.html` é a página inteira (mapa em MapLibre, sem servidor); `build_pages.py` acrescenta o esqueleto HTML.
 

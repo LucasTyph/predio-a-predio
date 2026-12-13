@@ -1,0 +1,51 @@
+name: Checar planilhas novas
+
+on:
+  schedule:
+    # Todo dia, 09:00 em Brasília. Só dispara a atualização completa quando a Fazenda publica planilha nova.
+    - cron: "0 12 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+  pages: read
+
+jobs:
+  checar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: pipeline
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      # O GitHub desliga os agendamentos de repositórios públicos depois de 60 dias sem commits.
+      # Reativar os workflows pela API renova esse prazo.
+      - name: Manter os agendamentos ativos
+        run: |
+          for w in checar.yml atualizar.yml; do
+            gh api -X PUT "repos/$GH_REPO/actions/workflows/$w/enable"
+          done
+
+      - id: checar
+        name: Comparar a página da Fazenda com o site publicado
+        run: python -I pipeline/checar_fontes.py "$(gh api "repos/$GH_REPO/pages" --jq .html_url)"
+
+      - name: Disparar a atualização
+        if: steps.checar.outputs.mudou == 'true'
+        run: |
+          rodando=$(gh run list --workflow atualizar.yml --json status --jq '[.[] | select(.status != "completed")] | length')
+          if [ "$rodando" -gt 0 ]; then
+            echo "Já tem uma atualização em andamento."
+          else
+            gh workflow run atualizar.yml --ref main
+            echo "### Planilha nova na Fazenda: atualização disparada" >> "$GITHUB_STEP_SUMMARY"
+          fi

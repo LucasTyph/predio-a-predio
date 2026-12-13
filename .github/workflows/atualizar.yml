@@ -2,7 +2,8 @@ name: Atualizar dados e publicar
 
 on:
   schedule:
-    # Dia 10 de cada mês, 06:00 em Brasília. A Fazenda publica o mês anterior consolidado no começo do mês.
+    # Dia 10 de cada mês, 06:00 em Brasília, como garantia. Fora isso, checar.yml dispara esta atualização
+    # no dia seguinte à publicação de planilha nova pela Fazenda.
     - cron: "0 9 10 * *"
   workflow_dispatch:
   push:
