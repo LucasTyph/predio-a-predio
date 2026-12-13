@@ -27,9 +27,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
           cache: pip
@@ -41,7 +41,7 @@ jobs:
           pip install -r requirements.txt
 
       - id: pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
 
       - name: Baixar fontes e montar o site
         env:
@@ -52,7 +52,7 @@ jobs:
         run: |
           python -I -c "import json; m=json.load(open('site/data/meta.json')); print(f\"### Dados atualizados\n\n- Vendas: {m['n_vendas']:,}\n- Endereços: {m['n_edificios']:,}\n- Vendas de {m['primeira_venda']} a {m['ultima_venda']}\n- IPCA até {m['ipca_ref']}\")" >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: dist
 
@@ -64,4 +64,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
